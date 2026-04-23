@@ -271,16 +271,20 @@ async def analyze_pro_vod(
                 analysis_start_sec=window.analysis_start,
             )
             key_actions = pick_key_actions(actions, max_actions=5)
-            round_analysis.actions = key_actions
 
+            # Só guardamos (action, verdict) quando a avaliação funciona, para
+            # que ``round_analysis.actions`` e ``round_analysis.verdicts`` fiquem
+            # posicionalmente alinhados — ``extract_pro_strengths_from_match``
+            # depende desse alinhamento no ``zip`` abaixo.
             for action in key_actions:
                 try:
                     verdict = await verdict_engine.evaluate(
                         action.model_dump(), round_meta.round_won
                     )
-                    round_analysis.verdicts.append(verdict)
                 except Exception:
                     continue
+                round_analysis.actions.append(action)
+                round_analysis.verdicts.append(verdict)
 
             match.rounds.append(round_analysis)
 
