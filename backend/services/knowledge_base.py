@@ -35,9 +35,13 @@ class KnowledgeBase:
                 "agent": analysis["agent"],
                 "map": analysis["map"],
                 "side": analysis["side"],
+                "economy": analysis.get("economy", ""),
                 "situation": analysis["situation"],
+                "action": analysis.get("action", ""),
+                "outcome": analysis.get("outcome", ""),
                 "verdict": analysis["verdict"],
-                "lesson": analysis["lesson"],
+                "reasoning": analysis.get("reasoning", ""),
+                "lesson": analysis.get("lesson") or "",
             }],
         )
 

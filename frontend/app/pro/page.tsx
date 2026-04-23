@@ -21,12 +21,12 @@ interface ProAnalysis {
   agent: string;
   map: string;
   side: string;
-  economy: string;
+  economy?: string;
   situation: string;
-  action: string;
-  outcome: string;
+  action?: string;
+  outcome?: string;
   verdict: string;
-  reasoning: string;
+  reasoning?: string;
   lesson?: string;
 }
 
@@ -355,15 +355,15 @@ export default function ProPage() {
                 <span className="text-valorant-muted">·</span>
                 <span className="text-xs text-valorant-muted uppercase">{a.side}</span>
                 <span className="text-valorant-muted">·</span>
-                <span className="text-xs text-valorant-muted">{a.economy.replace("_", " ")}</span>
+                <span className="text-xs text-valorant-muted">{(a.economy ?? "").replace("_", " ")}</span>
                 <span className={clsx("ml-auto text-xs font-bold px-2 py-0.5 rounded border", VERDICT_COLORS[a.verdict] ?? "text-valorant-muted border-valorant-border")}>
                   {a.verdict}
                 </span>
               </div>
               <p className="text-sm"><span className="text-valorant-muted">Situação:</span> {a.situation}</p>
-              <p className="text-sm"><span className="text-valorant-muted">Ação:</span> {a.action}</p>
-              <p className="text-sm"><span className="text-valorant-muted">Resultado:</span> {a.outcome}</p>
-              <p className="text-sm text-valorant-muted italic">{a.reasoning}</p>
+              {a.action && <p className="text-sm"><span className="text-valorant-muted">Ação:</span> {a.action}</p>}
+              {a.outcome && <p className="text-sm"><span className="text-valorant-muted">Resultado:</span> {a.outcome}</p>}
+              {a.reasoning && <p className="text-sm text-valorant-muted italic">{a.reasoning}</p>}
               {a.lesson && <p className="text-sm text-yellow-400/80">Licao: {a.lesson}</p>}
             </div>
           ))}
