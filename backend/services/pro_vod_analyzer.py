@@ -20,10 +20,15 @@ from models.round import MatchAnalysis, RoundAnalysis
 from models.verdict import Verdict, VerdictType
 from services.frame_extractor import FrameExtractor
 from services.frame_synthesizer import pick_key_actions, synthesize_actions
+from services.gameplay_detector import (
+    GameplayDetectionFailed,
+    GameplayDetector,
+    segments_to_round_windows,
+)
 from services.knowledge_base import KnowledgeBase
 from services.llm_client import LLMClient
 from services.match_parser import MatchMeta, RoundMeta, get_player_puuid, parse_match
-from services.round_timer import clamp_to_video, estimate_rounds
+from services.round_timer import RoundWindow, clamp_to_video, estimate_rounds
 from services.valorant_api import ValorantAPI
 from services.verdict_engine import VerdictEngine
 from services.vision_analyzer import VisionAnalyzer
@@ -86,6 +91,63 @@ def _find_vod(vod_id: str, upload_dir: str) -> Optional[str]:
     return None
 
 
+def _parse_timestamp(s: str) -> float:
+    """Aceita ``M:SS``, ``H:MM:SS`` ou segundos puros. Levanta ``ValueError`` em formatos
+    inválidos — o caller deve capturar e devolver 400 pro usuário."""
+    s = s.strip()
+    if not s:
+        raise ValueError("timestamp vazio")
+    parts = s.split(":")
+    try:
+        nums = [float(p) for p in parts]
+    except ValueError as exc:
+        raise ValueError(f"timestamp inválido: {s!r}") from exc
+    if len(nums) == 1:
+        return nums[0]
+    if len(nums) == 2:
+        return nums[0] * 60 + nums[1]
+    if len(nums) == 3:
+        return nums[0] * 3600 + nums[1] * 60 + nums[2]
+    raise ValueError(f"timestamp inválido: {s!r}")
+
+
+def parse_gameplay_segments(raw: str) -> list[tuple[float, float]]:
+    """Converte ``"2:15-28:40, 31:00-55:20"`` → ``[(135.0, 1720.0), (1860.0, 3320.0)]``.
+
+    Formato aceito: ranges separados por vírgula, cada range em
+    ``<start>-<end>`` onde ``<start>`` e ``<end>`` seguem ``_parse_timestamp``.
+    String vazia retorna lista vazia.
+    """
+    raw = (raw or "").strip()
+    if not raw:
+        return []
+    segments: list[tuple[float, float]] = []
+    for chunk in raw.split(","):
+        chunk = chunk.strip()
+        if not chunk:
+            continue
+        if "-" not in chunk:
+            raise ValueError(
+                f"trecho inválido {chunk!r}: use o formato <start>-<end>"
+            )
+        start_s, end_s = chunk.split("-", 1)
+        start = _parse_timestamp(start_s)
+        end = _parse_timestamp(end_s)
+        if end <= start:
+            raise ValueError(
+                f"trecho inválido {chunk!r}: fim ({end}s) deve ser > início ({start}s)"
+            )
+        segments.append((start, end))
+    return segments
+
+
+def _build_round_metas_for(count: int) -> list[RoundMeta]:
+    """Alias para ``_fallback_round_metas`` com nome mais expressivo — usado
+    quando a detecção visual retornou ``count`` rounds e precisamos de um
+    ``RoundMeta`` neutro por round (sem dados da Henrik API)."""
+    return _fallback_round_metas(count)
+
+
 async def _fetch_match_meta(
     valorant_api: ValorantAPI,
     player_name: str,
@@ -143,6 +205,7 @@ async def analyze_pro_vod(
     broadcast,
     match_store: dict,
     kb: KnowledgeBase,
+    gameplay_segments: Optional[list[tuple[float, float]]] = None,
 ) -> dict:
     """Orquestra o pipeline de análise de VOD de pro.
 
@@ -195,25 +258,123 @@ async def analyze_pro_vod(
         else:
             match.map_name = map_name
 
-        if not round_metas:
-            num_rounds = _estimate_rounds_from_duration(video_duration)
-            round_metas = _fallback_round_metas(num_rounds)
-        else:
+        # 3. Janelas de tempo dos rounds — se temos dados reais da Henrik API,
+        #    ainda usamos ``estimate_rounds`` com o ``num_rounds`` exato. Caso
+        #    contrário, tentamos detecção visual (boa pra VODs de YouTube com
+        #    intro, ads e talking head no meio) antes de cair no estimador
+        #    uniforme como fallback final.
+        windows: list[RoundWindow] = []
+        detection_used: str = "estimate_rounds"
+
+        if round_metas:
             num_rounds = len(round_metas)
+            await broadcast(
+                analysis_id,
+                "api_fetch",
+                0.15,
+                f"Mapa: {match.map_name} | {num_rounds} rounds (Henrik API)",
+            )
+            await broadcast(
+                analysis_id, "timing", 0.18, "Calculando timestamps dos rounds..."
+            )
+            windows = clamp_to_video(
+                estimate_rounds(video_duration, num_rounds), video_duration
+            )
+
+        elif gameplay_segments:
+            # Usuário passou trechos manuais de gameplay (ex: "2:15-28:40"). Cada
+            # trecho é dividido em rounds via estimate_rounds dentro do recorte.
+            await broadcast(
+                analysis_id,
+                "timing",
+                0.18,
+                f"Usando {len(gameplay_segments)} trecho(s) de gameplay informado(s) manualmente...",
+            )
+            for seg_start, seg_end in gameplay_segments:
+                seg_duration = seg_end - seg_start
+                seg_rounds = _estimate_rounds_from_duration(seg_duration)
+                seg_windows = estimate_rounds(seg_duration, seg_rounds)
+                # Desloca as janelas do segmento para o tempo real no vídeo.
+                for w in seg_windows:
+                    windows.append(
+                        RoundWindow(
+                            round_num=len(windows) + 1,
+                            start_sec=round(w.start_sec + seg_start, 1),
+                            end_sec=round(min(w.end_sec + seg_start, seg_end), 1),
+                            analysis_start=round(
+                                min(w.analysis_start + seg_start, seg_end - 5), 1
+                            ),
+                            buy_phase_sec=w.buy_phase_sec,
+                            is_pistol=w.is_pistol,
+                            is_overtime=w.is_overtime,
+                        )
+                    )
+            num_rounds = len(windows)
+            round_metas = _build_round_metas_for(num_rounds)
+            detection_used = "manual_segments"
+
+        else:
+            # Detecção visual — 1 frame a cada 5s, classificado pela llava em
+            # action/buy/round_end/non_gameplay. Funciona pra VOD de YouTube com
+            # intro e ads no meio. Fallback pro estimate_rounds se falhar.
+            await broadcast(
+                analysis_id,
+                "timing",
+                0.15,
+                "Detectando trechos de gameplay no vídeo (isso pode levar alguns minutos)...",
+            )
+            sample_dir = os.path.join(settings.upload_dir, vod_id, "_gameplay_samples")
+            try:
+                detector = GameplayDetector(
+                    host=settings.ollama_host,
+                    model=settings.ollama_vision_model,
+                    sampling_interval_sec=5,
+                )
+                segments = detector.detect(
+                    vod_path, sample_dir, video_duration_sec=video_duration
+                )
+                windows = segments_to_round_windows(segments)
+                detection_used = "visual_detection"
+                num_rounds = len(windows)
+                round_metas = _build_round_metas_for(num_rounds)
+                total_gameplay_sec = sum(
+                    seg.end_sec - seg.start_sec for seg in segments
+                )
+                await broadcast(
+                    analysis_id,
+                    "timing",
+                    0.18,
+                    f"{num_rounds} round(s) detectado(s) em "
+                    f"{total_gameplay_sec / 60:.1f} min de gameplay "
+                    f"({len(segments)} segmento(s) separado(s) por ad/intro).",
+                )
+            except GameplayDetectionFailed as exc:
+                await broadcast(
+                    analysis_id,
+                    "timing",
+                    0.17,
+                    f"Detecção visual falhou ({exc}) — usando estimativa por duração.",
+                )
+                num_rounds = _estimate_rounds_from_duration(video_duration)
+                round_metas = _build_round_metas_for(num_rounds)
+                windows = clamp_to_video(
+                    estimate_rounds(video_duration, num_rounds), video_duration
+                )
+                detection_used = "estimate_rounds"
+
+        if not windows:
+            # Não conseguimos derivar nenhum round (segmentos vazios ou
+            # estimativa zerou). Sem rounds não há nada a analisar.
+            raise ValueError(
+                "Nenhum round identificado no VOD. Tente usar o campo "
+                "'Trechos de gameplay' informando o intervalo manualmente."
+            )
 
         await broadcast(
             analysis_id,
-            "api_fetch",
-            0.15,
-            f"Mapa: {match.map_name} | {num_rounds} rounds estimados",
-        )
-
-        # 3. Janelas de tempo dos rounds
-        await broadcast(
-            analysis_id, "timing", 0.18, "Calculando timestamps dos rounds..."
-        )
-        windows = clamp_to_video(
-            estimate_rounds(video_duration, num_rounds), video_duration
+            "timing",
+            0.19,
+            f"Fonte dos rounds: {detection_used}. Iniciando análise detalhada de {len(windows)} round(s)...",
         )
 
         # 4. Frame analysis + síntese + veredito por round

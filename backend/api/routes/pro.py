@@ -20,7 +20,7 @@ from api.websocket import manager
 from config import Settings, get_settings
 from models.round import MatchAnalysis
 from services.knowledge_base import KnowledgeBase
-from services.pro_vod_analyzer import analyze_pro_vod
+from services.pro_vod_analyzer import analyze_pro_vod, parse_gameplay_segments
 
 router = APIRouter(prefix="/pro", tags=["pro"])
 
@@ -167,6 +167,11 @@ class AnalyzeProVodRequest(BaseModel):
     player_tag: Optional[str] = ""
     region: Optional[str] = "na"
     match_id: Optional[str] = None
+    # Trechos de gameplay informados manualmente pelo usuário (ex.: pular ads
+    # de mentoria no meio do VOD do YouTube). Formato:
+    # ``"2:15-28:40, 31:00-55:20"``. Se ausente/vazio, o backend roda detecção
+    # visual automática (mais lento) ou cai na estimativa por duração.
+    gameplay_ranges: Optional[str] = ""
 
 
 @router.post("/analyze-vod")
@@ -188,6 +193,16 @@ async def analyze_pro_vod_endpoint(
     except Exception as exc:
         raise HTTPException(
             status_code=503, detail=f"Knowledge base indisponível: {exc}"
+        )
+
+    # Valida os trechos manuais antes de aceitar o job — erros aqui viram
+    # HTTP 400 com mensagem acionável, em vez de explodir no background task.
+    try:
+        parsed_ranges = parse_gameplay_segments(body.gameplay_ranges or "")
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Trechos de gameplay inválidos: {exc}",
         )
 
     analysis_id = str(uuid.uuid4())
@@ -219,6 +234,7 @@ async def analyze_pro_vod_endpoint(
         broadcast=manager.broadcast_progress,
         match_store=analyses_store,
         kb=kb,
+        gameplay_segments=parsed_ranges or None,
     )
 
     return {
