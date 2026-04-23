@@ -12,7 +12,12 @@ venv/
 
 # Uploads & DB
 uploads/
+**/uploads/
 database/chroma/
+**/database/chroma/
+
+# Claude local settings
+.claude/
 
 # Next.js
 frontend/.next/
