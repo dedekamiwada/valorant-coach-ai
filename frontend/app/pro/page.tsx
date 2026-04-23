@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Loader2, Plus, Trash2, Database, ChevronDown, ChevronUp } from "lucide-react";
+import Link from "next/link";
+import { Loader2, Plus, Trash2, Database, ChevronDown, ChevronUp, Brain } from "lucide-react";
 import clsx from "clsx";
 
 const AGENTS = [
@@ -20,12 +21,12 @@ interface ProAnalysis {
   agent: string;
   map: string;
   side: string;
-  economy: string;
+  economy?: string;
   situation: string;
-  action: string;
-  outcome: string;
+  action?: string;
+  outcome?: string;
   verdict: string;
-  reasoning: string;
+  reasoning?: string;
   lesson?: string;
 }
 
@@ -212,10 +213,18 @@ export default function ProPage() {
 
       {/* Actions */}
       <div className="flex flex-wrap gap-3">
+        <Link
+          href="/pro/analyze"
+          className="flex items-center gap-2 rounded-md bg-valorant-red px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+        >
+          <Brain className="h-4 w-4" />
+          Analisar VOD de pro (IA)
+        </Link>
+
         <button
           onClick={handleSeed}
           disabled={seeding}
-          className="flex items-center gap-2 rounded-md bg-valorant-red px-4 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-40"
+          className="flex items-center gap-2 rounded-md border border-valorant-border px-4 py-2 text-sm hover:border-valorant-red transition-colors disabled:opacity-40"
         >
           {seeding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Database className="h-4 w-4" />}
           Carregar 50 análises pré-construídas
@@ -346,15 +355,15 @@ export default function ProPage() {
                 <span className="text-valorant-muted">·</span>
                 <span className="text-xs text-valorant-muted uppercase">{a.side}</span>
                 <span className="text-valorant-muted">·</span>
-                <span className="text-xs text-valorant-muted">{a.economy.replace("_", " ")}</span>
+                <span className="text-xs text-valorant-muted">{(a.economy ?? "").replace("_", " ")}</span>
                 <span className={clsx("ml-auto text-xs font-bold px-2 py-0.5 rounded border", VERDICT_COLORS[a.verdict] ?? "text-valorant-muted border-valorant-border")}>
                   {a.verdict}
                 </span>
               </div>
               <p className="text-sm"><span className="text-valorant-muted">Situação:</span> {a.situation}</p>
-              <p className="text-sm"><span className="text-valorant-muted">Ação:</span> {a.action}</p>
-              <p className="text-sm"><span className="text-valorant-muted">Resultado:</span> {a.outcome}</p>
-              <p className="text-sm text-valorant-muted italic">{a.reasoning}</p>
+              {a.action && <p className="text-sm"><span className="text-valorant-muted">Ação:</span> {a.action}</p>}
+              {a.outcome && <p className="text-sm"><span className="text-valorant-muted">Resultado:</span> {a.outcome}</p>}
+              {a.reasoning && <p className="text-sm text-valorant-muted italic">{a.reasoning}</p>}
               {a.lesson && <p className="text-sm text-yellow-400/80">Licao: {a.lesson}</p>}
             </div>
           ))}

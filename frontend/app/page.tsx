@@ -10,8 +10,8 @@ export default function HomePage() {
 
   async function handleAnalysisStart(data: {
     vodId: string;
-    playerName: string;
-    playerTag: string;
+    playerName?: string;
+    playerTag?: string;
     agent: string;
     region: string;
     matchId?: string;
