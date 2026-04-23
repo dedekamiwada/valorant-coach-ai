@@ -44,6 +44,7 @@ export default function AnalyzeProVodPage() {
   const [playerTag, setPlayerTag] = useState("");
   const [region, setRegion] = useState("na");
   const [matchId, setMatchId] = useState("");
+  const [gameplayRanges, setGameplayRanges] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -101,6 +102,7 @@ export default function AnalyzeProVodPage() {
           player_tag: playerTag || undefined,
           region,
           match_id: matchId || undefined,
+          gameplay_ranges: gameplayRanges || undefined,
         }),
       });
       const json = await res.json();
@@ -232,6 +234,26 @@ export default function AnalyzeProVodPage() {
               ))}
             </select>
           </div>
+        </div>
+
+        <div>
+          <label className="block text-sm text-valorant-muted mb-1">
+            Trechos de gameplay{" "}
+            <span className="text-xs">(opcional — recomendado para VOD do YouTube)</span>
+          </label>
+          <input
+            value={gameplayRanges}
+            onChange={(e) => setGameplayRanges(e.target.value)}
+            placeholder="Ex: 2:15-28:40, 31:00-55:20"
+            className="w-full rounded-md border border-valorant-border bg-valorant-dark px-3 py-2 text-sm outline-none focus:border-valorant-red"
+          />
+          <p className="text-xs text-valorant-muted mt-1">
+            Informe os trechos em que o pro está realmente jogando — a IA vai
+            pular intro, comerciais de mentoria, highlights de outros pros e
+            talking head do dono do canal. Se deixar em branco, a detecção
+            visual automática tenta identificar os trechos (mais lento, ~10min
+            extras para VOD de 1h).
+          </p>
         </div>
 
         <div>
