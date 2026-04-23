@@ -4,14 +4,23 @@ GET  /pro/analyses        — lista todas as análises
 GET  /pro/count           — total de entradas
 POST /pro/add             — adiciona uma análise manualmente
 POST /pro/seed            — carrega as 50 análises pré-construídas
+POST /pro/analyze-vod     — recebe o VOD de um pro, roda a IA e armazena
+                            em texto o que ele faz de correto
 DELETE /pro/clear         — limpa toda a knowledge base
 """
-from fastapi import APIRouter, HTTPException, Depends
+import uuid
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel
 from typing import Optional
 
-from config import get_settings, Settings
+from api.routes.analysis import analyses as analyses_store
+from api.routes.analysis import get_services
+from api.websocket import manager
+from config import Settings, get_settings
+from models.round import MatchAnalysis
 from services.knowledge_base import KnowledgeBase
+from services.pro_vod_analyzer import analyze_pro_vod
 
 router = APIRouter(prefix="/pro", tags=["pro"])
 
@@ -142,3 +151,81 @@ async def clear_database(kb: KnowledgeBase = Depends(get_kb)):
         return {"success": True, "deleted": count_before, "total": 0}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Análise de VOD de pro via IA
+# ──────────────────────────────────────────────────────────────────────────────
+
+
+class AnalyzeProVodRequest(BaseModel):
+    vod_id: str
+    pro: str
+    agent: str
+    map: str
+    player_name: Optional[str] = ""
+    player_tag: Optional[str] = ""
+    region: Optional[str] = "na"
+    match_id: Optional[str] = None
+
+
+@router.post("/analyze-vod")
+async def analyze_pro_vod_endpoint(
+    body: AnalyzeProVodRequest,
+    background_tasks: BackgroundTasks,
+    settings: Settings = Depends(get_settings),
+    services: dict = Depends(get_services),
+):
+    """Recebe o VOD de um pro, roda o pipeline de análise com IA e grava em
+    texto, na base de conhecimento (``pro_analyses``), o que o pro fez de
+    correto. O progresso é transmitido pelo WebSocket ``/ws/{analysis_id}``.
+    """
+    try:
+        kb = KnowledgeBase(
+            persist_path=settings.chroma_persist_path,
+            ollama_host=settings.ollama_host,
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail=f"Knowledge base indisponível: {exc}"
+        )
+
+    analysis_id = str(uuid.uuid4())
+    player_label = (
+        f"{body.player_name}#{body.player_tag}"
+        if body.player_name
+        else body.pro or "Pro"
+    )
+
+    analyses_store[analysis_id] = MatchAnalysis(
+        match_id=analysis_id,
+        player_name=player_label,
+        agent=body.agent,
+        map_name=body.map or "unknown",
+        analysis_status="pending",
+    )
+
+    background_tasks.add_task(
+        analyze_pro_vod,
+        analysis_id=analysis_id,
+        vod_id=body.vod_id,
+        pro_name=body.pro,
+        agent=body.agent,
+        map_name=body.map,
+        player_name=body.player_name or "",
+        player_tag=body.player_tag or "",
+        match_id=body.match_id,
+        services=services,
+        broadcast=manager.broadcast_progress,
+        match_store=analyses_store,
+        kb=kb,
+    )
+
+    return {
+        "analysis_id": analysis_id,
+        "status": "started",
+        "message": (
+            "Análise do VOD do pro iniciada. Acompanhe o progresso via "
+            "WebSocket /ws/{analysis_id} ou GET /analysis/{analysis_id}."
+        ),
+    }

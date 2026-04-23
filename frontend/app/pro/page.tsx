@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Loader2, Plus, Trash2, Database, ChevronDown, ChevronUp } from "lucide-react";
+import Link from "next/link";
+import { Loader2, Plus, Trash2, Database, ChevronDown, ChevronUp, Brain } from "lucide-react";
 import clsx from "clsx";
 
 const AGENTS = [
@@ -212,10 +213,18 @@ export default function ProPage() {
 
       {/* Actions */}
       <div className="flex flex-wrap gap-3">
+        <Link
+          href="/pro/analyze"
+          className="flex items-center gap-2 rounded-md bg-valorant-red px-4 py-2 text-sm font-bold text-white hover:opacity-90"
+        >
+          <Brain className="h-4 w-4" />
+          Analisar VOD de pro (IA)
+        </Link>
+
         <button
           onClick={handleSeed}
           disabled={seeding}
-          className="flex items-center gap-2 rounded-md bg-valorant-red px-4 py-2 text-sm font-bold text-white hover:opacity-90 disabled:opacity-40"
+          className="flex items-center gap-2 rounded-md border border-valorant-border px-4 py-2 text-sm hover:border-valorant-red transition-colors disabled:opacity-40"
         >
           {seeding ? <Loader2 className="h-4 w-4 animate-spin" /> : <Database className="h-4 w-4" />}
           Carregar 50 análises pré-construídas
